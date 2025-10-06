@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Warna ikon saat item dipilih -->
+    <item android:color="@color/nav_selected" android:state_checked="true" />
+
+    <!-- Warna ikon saat item ditekan -->
+    <item android:color="@color/nav_selected" android:state_pressed="true" />
+
+    <!-- Warna default ikon -->
+    <item android:color="@color/nav_unselected" />
+</selector>

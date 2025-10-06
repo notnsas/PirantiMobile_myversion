@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/menu_home"
+        android:icon="@drawable/ic_home"
+        android:title="Home" />
+    <item
+        android:id="@+id/menu_students"
+        android:icon="@drawable/ic_student"
+        android:title="Siswa Bimbingan" />
+    <item
+        android:id="@+id/menu_reports"
+        android:icon="@drawable/ic_report"
+        android:title="Review Laporan" />
+</menu>
