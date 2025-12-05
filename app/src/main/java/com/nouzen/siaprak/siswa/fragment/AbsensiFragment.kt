@@ -39,6 +39,12 @@ class AbsensiFragment : Fragment() {
 
     private var isLoadingStats = false
     private var isProcessingAttendance = false
+    private var hasProcessedYesterday = false
+
+    // Variable untuk mencegah spam checking
+    private var isCheckingAttendance = false
+    private var lastAttendanceCheckTime = 0L
+    private val ATTENDANCE_CHECK_COOLDOWN = 2000L // 2 detik cooldown
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         return inflater.inflate(R.layout.fragment_absensi, container, false)
@@ -77,11 +83,47 @@ class AbsensiFragment : Fragment() {
     private fun loadInitialData() {
         loadLastAttendance()
         loadAttendanceStats()
-        checkAndProcessAttendanceStatus()
+        // Hanya process yesterday attendance setelah ada minimal 1 hari absensi
+        checkIfShouldProcessYesterday()
+    }
+
+    private fun checkIfShouldProcessYesterday() {
+        if (!isAdded || hasProcessedYesterday) return
+
+        // Cek apakah user sudah pernah absen sebelumnya
+        db.collection("attendance")
+            .whereEqualTo("studentId", userId)
+            .whereEqualTo("status", "hadir")
+            .limit(1)
+            .get()
+            .addOnSuccessListener { documents ->
+                if (!isAdded) return@addOnSuccessListener
+
+                // Hanya process yesterday jika sudah pernah ada absensi sebelumnya
+                if (!documents.isEmpty) {
+                    processYesterdayAttendance()
+                }
+                hasProcessedYesterday = true
+            }
     }
 
     private fun checkTodayAttendanceBeforeAction(useFaceRecognition: Boolean) {
         if (!isAdded) return
+
+        // Cek apakah sedang dalam proses checking
+        if (isCheckingAttendance) {
+            return
+        }
+
+        // Cek cooldown untuk mencegah spam
+        val currentTime = System.currentTimeMillis()
+        if (currentTime - lastAttendanceCheckTime < ATTENDANCE_CHECK_COOLDOWN) {
+            return
+        }
+
+        // Set flag dan waktu terakhir check
+        isCheckingAttendance = true
+        lastAttendanceCheckTime = currentTime
 
         val calendar = Calendar.getInstance()
         calendar.set(Calendar.HOUR_OF_DAY, 0)
@@ -102,7 +144,10 @@ class AbsensiFragment : Fragment() {
             .whereLessThanOrEqualTo("timestamp", endOfDay)
             .get()
             .addOnSuccessListener { documents ->
-                if (!isAdded) return@addOnSuccessListener
+                if (!isAdded) {
+                    isCheckingAttendance = false
+                    return@addOnSuccessListener
+                }
 
                 if (!documents.isEmpty) {
                     Toast.makeText(context, "Anda sudah melakukan absensi hari ini!", Toast.LENGTH_LONG).show()
@@ -115,8 +160,15 @@ class AbsensiFragment : Fragment() {
                 }
             }
             .addOnFailureListener { e ->
-                if (!isAdded) return@addOnFailureListener
+                if (!isAdded) {
+                    isCheckingAttendance = false
+                    return@addOnFailureListener
+                }
                 Toast.makeText(context, "Gagal memeriksa status absensi: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+            .addOnCompleteListener {
+                // Reset flag setelah selesai
+                isCheckingAttendance = false
             }
     }
 
@@ -266,11 +318,6 @@ class AbsensiFragment : Fragment() {
                     tvLastAttendanceLocation.text = "-"
                 }
             }
-    }
-
-    private fun checkAndProcessAttendanceStatus() {
-        if (isProcessingAttendance || !isAdded) return
-        processYesterdayAttendance()
     }
 
     private fun processYesterdayAttendance() {
@@ -466,5 +513,7 @@ class AbsensiFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         refreshAttendanceData()
+        // Reset flag saat fragment resume
+        isCheckingAttendance = false
     }
 }

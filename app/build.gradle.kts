@@ -14,7 +14,6 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
-
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -42,10 +41,10 @@ android {
         jvmTarget = "1.8"
     }
 
-    // PENTING: Untuk TFLite model
+    // PENTING: Untuk PyTorch model
     aaptOptions {
-        noCompress("tflite")
-        noCompress("lite")
+        noCompress("ptl")
+        noCompress("pt")
     }
 
     // Fix untuk ListenableFuture conflict
@@ -61,6 +60,15 @@ android {
                 "META-INF/notice.txt",
                 "META-INF/ASL2.0",
                 "META-INF/*.kotlin_module"
+            )
+        }
+        // Tambahan untuk PyTorch
+        jniLibs {
+            pickFirsts += setOf(
+                "lib/x86/libc++_shared.so",
+                "lib/x86_64/libc++_shared.so",
+                "lib/armeabi-v7a/libc++_shared.so",
+                "lib/arm64-v8a/libc++_shared.so"
             )
         }
     }
@@ -84,10 +92,10 @@ dependencies {
     implementation(libs.lifecycle.livedata.ktx)
     implementation(libs.lifecycle.viewmodel.ktx)
 
-    // Coroutines - PENTING untuk fix error
+    // Coroutines
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.kotlin.coroutines.android)
-    implementation(libs.kotlin.coroutines.play.services) // INI YANG PENTING!
+    implementation(libs.kotlin.coroutines.play.services)
 
     // CameraX
     implementation(libs.androidx.camera.core)
@@ -99,11 +107,9 @@ dependencies {
     // ML Kit
     implementation(libs.mlkit.face.detection)
 
-    // TensorFlow Lite - UNTUK FACE RECOGNITION
-    implementation(libs.tensorflow.lite)
-    implementation(libs.tensorflow.lite.support)
-    // Optional: Uncomment jika ingin pakai GPU acceleration
-    // implementation(libs.tensorflow.lite.gpu)
+    // PyTorch Mobile - GANTI TENSORFLOW LITE
+    implementation("org.pytorch:pytorch_android:1.13.1")
+    implementation("org.pytorch:pytorch_android_torchvision:1.13.1")
 
     // Guava - Fix ListenableFuture
     implementation(libs.guava)

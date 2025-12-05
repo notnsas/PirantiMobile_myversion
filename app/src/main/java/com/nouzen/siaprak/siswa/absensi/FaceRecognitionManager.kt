@@ -2,23 +2,20 @@ package com.nouzen.siaprak.siswa.absensi
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.RectF
 import android.util.Base64
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
-import org.tensorflow.lite.Interpreter
-import org.tensorflow.lite.support.common.ops.NormalizeOp
-import org.tensorflow.lite.support.image.ImageProcessor
-import org.tensorflow.lite.support.image.TensorImage
-import org.tensorflow.lite.support.image.ops.ResizeOp
-import java.io.FileInputStream
+import org.pytorch.IValue
+import org.pytorch.Module
+import org.pytorch.Tensor
+import org.pytorch.torchvision.TensorImageUtils
+import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.MappedByteBuffer
-import java.nio.channels.FileChannel
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.sqrt
@@ -35,30 +32,40 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
             .build()
     )
 
-    private var interpreter: Interpreter? = null
+    private var module: Module? = null
     private val inputSize = 112 // MobileFaceNet input size
-    private val embeddingSize = 192 // MobileFaceNet output embedding size
-    private val threshold = 0.6f // Similarity threshold (lower = stricter)
+    private val embeddingSize = 512 // MobileFaceNet output embedding size (biasanya 512)
+    private val threshold = 0.4f // Similarity threshold (lower = stricter)
+
+    // Normalization values untuk MobileFaceNet (biasanya ImageNet stats)
+    private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
+    private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
 
     init {
         try {
-            // Load TFLite model
-            val model = loadModelFile("mobile_face_net.tflite")
-            interpreter = Interpreter(model, Interpreter.Options().apply {
-                setNumThreads(4)
-            })
+            // Load PyTorch model
+            module = loadModel("mobilefacenet_mobile.ptl")
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    private fun loadModelFile(modelPath: String): MappedByteBuffer {
-        val assetFileDescriptor = context.assets.openFd(modelPath)
-        val inputStream = FileInputStream(assetFileDescriptor.fileDescriptor)
-        val fileChannel = inputStream.channel
-        val startOffset = assetFileDescriptor.startOffset
-        val declaredLength = assetFileDescriptor.declaredLength
-        return fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+    private fun loadModel(modelName: String): Module {
+        // Copy model dari assets ke internal storage (diperlukan oleh PyTorch)
+        val file = File(context.filesDir, modelName)
+        if (!file.exists()) {
+            context.assets.open(modelName).use { inputStream ->
+                FileOutputStream(file).use { outputStream ->
+                    val buffer = ByteArray(4 * 1024)
+                    var read: Int
+                    while (inputStream.read(buffer).also { read = it } != -1) {
+                        outputStream.write(buffer, 0, read)
+                    }
+                    outputStream.flush()
+                }
+            }
+        }
+        return Module.load(file.absolutePath)
     }
 
     suspend fun detectFace(bitmap: Bitmap): Face? = suspendCoroutine { continuation ->
@@ -81,7 +88,7 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
         // Check if eyes are open
         val eyesOpen = leftEyeOpen > 0.5f && rightEyeOpen > 0.5f
 
-        // Check if head is relatively straight (not too tilted)
+        // Check if head is relatively straight
         val headStraight = Math.abs(headEulerY) < 20 && Math.abs(headEulerZ) < 20
 
         // Calculate confidence score
@@ -112,30 +119,36 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
     }
 
     /**
-     * Extract face embedding using TFLite FaceNet model
+     * Extract face embedding menggunakan PyTorch MobileFaceNet model
      */
     fun extractFaceFeatures(face: Face, bitmap: Bitmap): String {
-        if (interpreter == null) {
-            throw Exception("Model TFLite tidak tersedia")
+        if (module == null) {
+            throw Exception("Model PyTorch tidak tersedia")
         }
 
-        // Crop face from bitmap
+        // Crop face dari bitmap
         val faceBitmap = cropFace(bitmap, face.boundingBox)
 
-        // Preprocess image for FaceNet
-        val inputBuffer = preprocessImage(faceBitmap)
+        // Resize ke input size
+        val resizedBitmap = Bitmap.createScaledBitmap(faceBitmap, inputSize, inputSize, true)
+
+        // Convert bitmap ke tensor dengan normalization
+        val inputTensor = TensorImageUtils.bitmapToFloat32Tensor(
+            resizedBitmap,
+            MEAN,
+            STD
+        )
 
         // Run inference
-        val outputBuffer = Array(1) { FloatArray(embeddingSize) }
-        interpreter?.run(inputBuffer, outputBuffer)
+        val outputTensor = module!!.forward(IValue.from(inputTensor)).toTensor()
 
         // Get embedding
-        val embedding = outputBuffer[0]
+        val embedding = outputTensor.dataAsFloatArray
 
         // Normalize embedding (L2 normalization)
         val normalizedEmbedding = normalizeEmbedding(embedding)
 
-        // Convert to Base64 for storage
+        // Convert ke Base64 untuk storage
         return floatArrayToBase64(normalizedEmbedding)
     }
 
@@ -158,25 +171,12 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
         return Bitmap.createBitmap(bitmap, left, top, cropWidth, cropHeight)
     }
 
-    private fun preprocessImage(bitmap: Bitmap): ByteBuffer {
-        val imageProcessor = ImageProcessor.Builder()
-            .add(ResizeOp(inputSize, inputSize, ResizeOp.ResizeMethod.BILINEAR))
-            .add(NormalizeOp(127.5f, 127.5f)) // Normalize to [-1, 1]
-            .build()
-
-        var tensorImage = TensorImage.fromBitmap(bitmap)
-        tensorImage = imageProcessor.process(tensorImage)
-
-        return tensorImage.buffer
-    }
-
     private fun normalizeEmbedding(embedding: FloatArray): FloatArray {
         var sum = 0f
         for (value in embedding) {
             sum += value * value
         }
         val norm = sqrt(sum)
-
         return FloatArray(embedding.size) { i ->
             embedding[i] / norm
         }
@@ -193,7 +193,6 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
         val bytes = Base64.decode(base64, Base64.NO_WRAP)
         val buffer = ByteBuffer.wrap(bytes)
         buffer.order(ByteOrder.LITTLE_ENDIAN)
-
         val array = FloatArray(bytes.size / 4)
         for (i in array.indices) {
             array[i] = buffer.getFloat()
@@ -227,7 +226,7 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
                         val storedFeatures = document.getString("faceEmbedding") ?: ""
                         val similarity = calculateCosineSimilarity(faceFeatures, storedFeatures)
 
-                        // Log similarity for debugging
+                        // Log similarity untuk debugging
                         android.util.Log.d("FaceRecognition", "Similarity: $similarity")
 
                         continuation.resume(similarity > threshold)
@@ -261,7 +260,6 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
 
             val magnitude = sqrt(norm1) * sqrt(norm2)
             return if (magnitude > 0) dotProduct / magnitude else 0f
-
         } catch (e: Exception) {
             e.printStackTrace()
             return 0f
@@ -286,7 +284,6 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
             }
 
             return sqrt(sum)
-
         } catch (e: Exception) {
             e.printStackTrace()
             return Float.MAX_VALUE
@@ -306,7 +303,7 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
         }
 
     fun release() {
-        interpreter?.close()
+        module = null
         detector.close()
     }
 }

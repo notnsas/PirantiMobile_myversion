@@ -59,6 +59,7 @@
 
     <!-- Bottom Action Buttons -->
     <LinearLayout
+        android:id="@+id/linearLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
@@ -71,23 +72,12 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginBottom="16dp"
-            android:visibility="gone"
-            android:indeterminateTint="@color/primary" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_capture"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:text="Verifikasi Wajah"
-            android:textAllCaps="false"
-            android:textSize="16sp"
-            app:cornerRadius="28dp"
-            app:icon="@drawable/ic_face"
-            app:iconGravity="textStart"
-            app:iconPadding="8dp" />
+            android:indeterminateTint="@color/primary"
+            android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_retry"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:layout_marginTop="8dp"
@@ -98,9 +88,23 @@
             app:cornerRadius="28dp"
             app:icon="@drawable/ic_refresh"
             app:iconGravity="textStart"
-            app:iconPadding="8dp"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+            app:iconPadding="8dp" />
 
     </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_capture"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Verifikasi Wajah"
+        android:textAllCaps="false"
+        android:textSize="16sp"
+        app:cornerRadius="28dp"
+        app:icon="@drawable/ic_face"
+        app:iconGravity="textStart"
+        app:iconPadding="8dp"
+        app:layout_anchor="@+id/linearLayout"
+        app:backgroundTint="@color/primary"
+        app:layout_anchorGravity="center" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>
