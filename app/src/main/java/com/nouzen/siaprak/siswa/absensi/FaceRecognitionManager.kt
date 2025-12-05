@@ -19,6 +19,7 @@ import java.nio.ByteOrder
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.sqrt
+import org.pytorch.LiteModuleLoader
 
 class FaceRecognitionManager(private val context: Context, private val db: FirebaseFirestore) {
 
@@ -35,16 +36,31 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
     private var module: Module? = null
     private val inputSize = 112 // MobileFaceNet input size
     private val embeddingSize = 512 // MobileFaceNet output embedding size (biasanya 512)
-    private val threshold = 0.7f // Similarity threshold (lower = stricter)
+    private val threshold = 0.9f // Similarity threshold (lower = stricter)
 
     // Normalization values untuk MobileFaceNet (biasanya ImageNet stats)
     private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
     private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
 
+    object FileUtil {
+        fun assetFilePath(context: Context, assetName: String): String {
+            val file = File(context.filesDir, assetName)
+            if (!file.exists()) {
+                context.assets.open(assetName).use { input ->
+                    FileOutputStream(file).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            return file.absolutePath
+        }
+    }
+
     init {
         try {
             // Load PyTorch model
-            module = loadModel("mobilefacenet_pure.pt")
+//            module = loadModel("mobilefacenet_pure.pt")
+            module = LiteModuleLoader.load(FileUtil.assetFilePath(context, "mobilefacenet_mobile.ptl"));
         } catch (e: Exception) {
             e.printStackTrace()
         }

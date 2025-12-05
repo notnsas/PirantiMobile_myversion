@@ -108,9 +108,10 @@ dependencies {
     implementation(libs.mlkit.face.detection)
 
     // PyTorch Mobile - GANTI TENSORFLOW LITE
-    implementation("org.pytorch:pytorch_android:1.13.1")
-    implementation("org.pytorch:pytorch_android_torchvision:1.13.1")
-
+//    implementation("org.pytorch:pytorch_android:1.13.1")
+//    implementation("org.pytorch:pytorch_android_torchvision:1.13.1")
+    implementation("org.pytorch:pytorch_android_lite:1.12.2")
+    implementation("org.pytorch:pytorch_android_torchvision_lite:1.12.2")
     // Guava - Fix ListenableFuture
     implementation(libs.guava)
 
