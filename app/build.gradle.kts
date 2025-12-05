@@ -15,11 +15,6 @@ android {
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // add ABI filters for PyTorch Lite
-        ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-        }
     }
 
     buildFeatures {
@@ -112,8 +107,9 @@ dependencies {
     // ML Kit
     implementation(libs.mlkit.face.detection)
 
-    implementation("org.pytorch:pytorch_android_lite:1.13.1")
-    implementation("org.pytorch:pytorch_android_torchvision_lite:1.13.1")
+    // PyTorch Mobile - GANTI TENSORFLOW LITE
+    implementation("org.pytorch:pytorch_android:1.13.1")
+    implementation("org.pytorch:pytorch_android_torchvision:1.13.1")
 
     // Guava - Fix ListenableFuture
     implementation(libs.guava)

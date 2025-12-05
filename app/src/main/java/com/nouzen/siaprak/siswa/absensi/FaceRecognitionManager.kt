@@ -2,13 +2,11 @@ package com.nouzen.siaprak.siswa.absensi
 
 import android.content.Context
 import android.graphics.Bitmap
-import androidx.camera.core.impl.utils.ContextUtil.getApplicationContext
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
-import com.nouzen.siaprak.MainActivity
 import org.pytorch.IValue
 import org.pytorch.Module
 import org.pytorch.Tensor
@@ -18,9 +16,6 @@ import java.io.FileOutputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.sqrt
-import org.pytorch.LiteModuleLoader
-import java.io.IOException
-
 
 class FaceRecognitionManager(private val context: Context, private val db: FirebaseFirestore) {
 
@@ -52,31 +47,12 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
     init {
         try {
             // Load model .pt (Standard)
-//            module = loadModel("mobilefacenet_pure.pt")
-//            module = loadModel("mobilefacenet_mobile.ptl")
-            module = LiteModuleLoader.load(assetFilePath(context, "mobilefacenet_mobile.ptl"))
+            module = loadModel("mobilefacenet_pure.pt")
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
-    @Throws(IOException::class)
-    fun assetFilePath(context: Context, assetName: String): String {
-        val file = File(context.filesDir, assetName)
 
-        // If file already exists, return its path
-        if (file.exists() && file.length() > 0) {
-            return file.absolutePath
-        }
-
-        // Copy from assets to internal storage
-        context.assets.open(assetName).use { inputStream ->
-            FileOutputStream(file).use { outputStream ->
-                inputStream.copyTo(outputStream)
-            }
-        }
-
-        return file.absolutePath
-    }
     // Fungsi Load Model Standard (Module.load)
     private fun loadModel(modelName: String): Module {
         val file = File(context.filesDir, modelName)
@@ -145,7 +121,6 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
     // 1. EXTRACT FEATURES (Mengembalikan Array Angka Murni)
     // =========================================================================
     fun extractFaceFeatures(face: Face, bitmap: Bitmap): FloatArray {
-        android.util.Log.d("FaceRecognition", "sebelum load")
         if (module == null) throw Exception("Model error")
 
         // A. Crop Wajah
@@ -156,7 +131,6 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
 
         // C. Pastikan ARGB_8888 (Mencegah input hitam pada beberapa device)
         val finalBitmap = resizedBitmap.copy(Bitmap.Config.ARGB_8888, true)
-        android.util.Log.d("FaceRecognition", "sebelum input tensor")
 
         // D. Input Tensor (Preprocessing ImageNet)
         // Fungsi ini otomatis melakukan: (Pixel[0-255] / 255.0 - Mean) / Std
@@ -165,13 +139,13 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
             MEAN,
             STD
         )
-        android.util.Log.d("FaceRecognition", "Ssebelum model")
+
         // Debug: Simpan input tensor untuk dicek di Python (harus sama persis)
         saveTensorToFile(inputTensor, "DEBUG_0_InputTensor.txt")
 
         // E. Inference (.pt Standard)
         val outputTensor = module!!.forward(IValue.from(inputTensor)).toTensor()
-        android.util.Log.d("FaceRecognition", "udh model")
+
         // Debug: Simpan output tensor
         saveTensorToFile(outputTensor, "DEBUG_1_OutputTensor.txt")
 
