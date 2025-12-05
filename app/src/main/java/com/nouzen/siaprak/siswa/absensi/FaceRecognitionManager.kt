@@ -2,26 +2,29 @@ package com.nouzen.siaprak.siswa.absensi
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.Base64
+import androidx.camera.core.impl.utils.ContextUtil.getApplicationContext
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.nouzen.siaprak.MainActivity
 import org.pytorch.IValue
 import org.pytorch.Module
 import org.pytorch.Tensor
 import org.pytorch.torchvision.TensorImageUtils
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.sqrt
+import org.pytorch.LiteModuleLoader
+import java.io.IOException
+
 
 class FaceRecognitionManager(private val context: Context, private val db: FirebaseFirestore) {
 
+    // --- KONFIGURASI DETEKTOR ---
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -32,26 +35,50 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
             .build()
     )
 
-    private var module: Module? = null
-    private val inputSize = 112 // MobileFaceNet input size
-    private val embeddingSize = 512 // MobileFaceNet output embedding size (biasanya 512)
-    private val threshold = 0.4f // Similarity threshold (lower = stricter)
+    // --- VARIABEL MODEL ---
+    private var module: Module? = null // Pakai Module standard (bukan Lite)
+    private val inputSize = 112
+    private val threshold = 0.73f
 
-    // Normalization values untuk MobileFaceNet (biasanya ImageNet stats)
+    // --- NORMALISASI (SAMA PERSIS DENGAN PYTHON) ---
+    // TensorImageUtils akan otomatis:
+    // 1. Convert Bitmap (0-255) menjadi Float (0.0 - 1.0)
+    // 2. Kurangi Mean
+    // 3. Bagi Std
+    // Ini COCOK dengan transforms.Normalize(mean=[0.485...], std=[0.229...]) di Python.
     private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
     private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
 
     init {
         try {
-            // Load PyTorch model
-            module = loadModel("mobilefacenet_mobile.ptl")
+            // Load model .pt (Standard)
+//            module = loadModel("mobilefacenet_pure.pt")
+//            module = loadModel("mobilefacenet_mobile.ptl")
+            module = LiteModuleLoader.load(assetFilePath(context, "mobilefacenet_mobile.ptl"))
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
+    @Throws(IOException::class)
+    fun assetFilePath(context: Context, assetName: String): String {
+        val file = File(context.filesDir, assetName)
 
+        // If file already exists, return its path
+        if (file.exists() && file.length() > 0) {
+            return file.absolutePath
+        }
+
+        // Copy from assets to internal storage
+        context.assets.open(assetName).use { inputStream ->
+            FileOutputStream(file).use { outputStream ->
+                inputStream.copyTo(outputStream)
+            }
+        }
+
+        return file.absolutePath
+    }
+    // Fungsi Load Model Standard (Module.load)
     private fun loadModel(modelName: String): Module {
-        // Copy model dari assets ke internal storage (diperlukan oleh PyTorch)
         val file = File(context.filesDir, modelName)
         if (!file.exists()) {
             context.assets.open(modelName).use { inputStream ->
@@ -65,171 +92,175 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
                 }
             }
         }
+        // PENTING: Gunakan Module.load (bukan LiteModuleLoader)
         return Module.load(file.absolutePath)
     }
 
     suspend fun detectFace(bitmap: Bitmap): Face? = suspendCoroutine { continuation ->
         val image = InputImage.fromBitmap(bitmap, 0)
         detector.process(image)
-            .addOnSuccessListener { faces ->
-                continuation.resume(faces.firstOrNull())
-            }
-            .addOnFailureListener {
-                continuation.resume(null)
-            }
+            .addOnSuccessListener { faces -> continuation.resume(faces.firstOrNull()) }
+            .addOnFailureListener { continuation.resume(null) }
     }
 
     fun checkLiveness(face: Face): LivenessResult {
-        val leftEyeOpen = face.leftEyeOpenProbability ?: 0f
-        val rightEyeOpen = face.rightEyeOpenProbability ?: 0f
-        val headEulerY = face.headEulerAngleY
-        val headEulerZ = face.headEulerAngleZ
+        val leftEye = face.leftEyeOpenProbability ?: 0f
+        val rightEye = face.rightEyeOpenProbability ?: 0f
+        val rotY = face.headEulerAngleY
+        val rotZ = face.headEulerAngleZ
 
-        // Check if eyes are open
-        val eyesOpen = leftEyeOpen > 0.5f && rightEyeOpen > 0.5f
-
-        // Check if head is relatively straight
-        val headStraight = Math.abs(headEulerY) < 20 && Math.abs(headEulerZ) < 20
-
-        // Calculate confidence score
-        val confidence = (leftEyeOpen + rightEyeOpen) / 2f
+        val isOpen = leftEye > 0.5f && rightEye > 0.5f
+        val isStraight = Math.abs(rotY) < 20 && Math.abs(rotZ) < 20
+        val conf = (leftEye + rightEye) / 2f
 
         return when {
-            !eyesOpen -> LivenessResult(
-                isLive = false,
-                confidence = confidence,
-                message = "Pastikan kedua mata terbuka"
-            )
-            !headStraight -> LivenessResult(
-                isLive = false,
-                confidence = confidence,
-                message = "Posisikan wajah menghadap kamera"
-            )
-            confidence < 0.6f -> LivenessResult(
-                isLive = false,
-                confidence = confidence,
-                message = "Wajah tidak terdeteksi dengan jelas"
-            )
-            else -> LivenessResult(
-                isLive = true,
-                confidence = confidence,
-                message = "Wajah terdeteksi"
-            )
+            !isOpen -> LivenessResult(false, conf, "Buka kedua mata")
+            !isStraight -> LivenessResult(false, conf, "Hadapkan wajah ke depan")
+            conf < 0.6f -> LivenessResult(false, conf, "Wajah kurang jelas")
+            else -> LivenessResult(true, conf, "Wajah terdeteksi")
         }
     }
 
-    /**
-     * Extract face embedding menggunakan PyTorch MobileFaceNet model
-     */
-    fun extractFaceFeatures(face: Face, bitmap: Bitmap): String {
-        if (module == null) {
-            throw Exception("Model PyTorch tidak tersedia")
-        }
+    // --- FUNGSI DEBUG (Opsional) ---
+    private fun saveTensorToFile(tensor: Tensor, fileName: String) {
+        try {
+            val floatArray = tensor.dataAsFloatArray
+            val dataString = floatArray.joinToString(",")
+            val file = File(context.externalCacheDir, fileName)
+            file.writeText(dataString)
+            android.util.Log.d("FaceDebug", "Tensor saved: ${file.absolutePath}")
+        } catch (e: Exception) { e.printStackTrace() }
+    }
 
-        // Crop face dari bitmap
+    private fun saveFloatArrayToFile(data: FloatArray, fileName: String) {
+        try {
+            val dataString = data.joinToString(",")
+            val file = File(context.externalCacheDir, fileName)
+            file.writeText(dataString)
+            android.util.Log.d("FaceDebug", "Array saved: ${file.absolutePath}")
+        } catch (e: Exception) { e.printStackTrace() }
+    }
+
+    // =========================================================================
+    // 1. EXTRACT FEATURES (Mengembalikan Array Angka Murni)
+    // =========================================================================
+    fun extractFaceFeatures(face: Face, bitmap: Bitmap): FloatArray {
+        android.util.Log.d("FaceRecognition", "sebelum load")
+        if (module == null) throw Exception("Model error")
+
+        // A. Crop Wajah
         val faceBitmap = cropFace(bitmap, face.boundingBox)
 
-        // Resize ke input size
+        // B. Resize ke 112x112
         val resizedBitmap = Bitmap.createScaledBitmap(faceBitmap, inputSize, inputSize, true)
 
-        // Convert bitmap ke tensor dengan normalization
+        // C. Pastikan ARGB_8888 (Mencegah input hitam pada beberapa device)
+        val finalBitmap = resizedBitmap.copy(Bitmap.Config.ARGB_8888, true)
+        android.util.Log.d("FaceRecognition", "sebelum input tensor")
+
+        // D. Input Tensor (Preprocessing ImageNet)
+        // Fungsi ini otomatis melakukan: (Pixel[0-255] / 255.0 - Mean) / Std
         val inputTensor = TensorImageUtils.bitmapToFloat32Tensor(
-            resizedBitmap,
+            finalBitmap,
             MEAN,
             STD
         )
+        android.util.Log.d("FaceRecognition", "Ssebelum model")
+        // Debug: Simpan input tensor untuk dicek di Python (harus sama persis)
+        saveTensorToFile(inputTensor, "DEBUG_0_InputTensor.txt")
 
-        // Run inference
+        // E. Inference (.pt Standard)
         val outputTensor = module!!.forward(IValue.from(inputTensor)).toTensor()
+        android.util.Log.d("FaceRecognition", "udh model")
+        // Debug: Simpan output tensor
+        saveTensorToFile(outputTensor, "DEBUG_1_OutputTensor.txt")
 
-        // Get embedding
+        // F. Get Embedding Float Array
         val embedding = outputTensor.dataAsFloatArray
 
-        // Normalize embedding (L2 normalization)
+        // G. Normalize L2 (Penting!)
         val normalizedEmbedding = normalizeEmbedding(embedding)
 
-        // Convert ke Base64 untuk storage
-        return floatArrayToBase64(normalizedEmbedding)
+        // Debug: Simpan hasil akhir (ini yang masuk DB)
+        saveFloatArrayToFile(normalizedEmbedding, "DEBUG_3_Normalized.txt")
+
+        // KEMBALIKAN ARRAY ANGKA (JANGAN DIUBAH KE STRING BASE64)
+        return normalizedEmbedding
     }
 
-    private fun cropFace(bitmap: Bitmap, boundingBox: android.graphics.Rect): Bitmap {
-        // Add padding around face
-        val padding = 0.2f
-        val width = boundingBox.width()
-        val height = boundingBox.height()
-        val paddingX = (width * padding).toInt()
-        val paddingY = (height * padding).toInt()
-
-        val left = (boundingBox.left - paddingX).coerceAtLeast(0)
-        val top = (boundingBox.top - paddingY).coerceAtLeast(0)
-        val right = (boundingBox.right + paddingX).coerceAtMost(bitmap.width)
-        val bottom = (boundingBox.bottom + paddingY).coerceAtMost(bitmap.height)
-
-        val cropWidth = right - left
-        val cropHeight = bottom - top
-
-        return Bitmap.createBitmap(bitmap, left, top, cropWidth, cropHeight)
+    private fun cropFace(bitmap: Bitmap, box: android.graphics.Rect): Bitmap {
+        val pad = 0.0f
+        val w = box.width(); val h = box.height()
+        val px = (w * pad).toInt(); val py = (h * pad).toInt()
+        val l = (box.left - px).coerceAtLeast(0)
+        val t = (box.top - py).coerceAtLeast(0)
+        val r = (box.right + px).coerceAtMost(bitmap.width)
+        val b = (box.bottom + py).coerceAtMost(bitmap.height)
+        return Bitmap.createBitmap(bitmap, l, t, r - l, b - t)
     }
 
-    private fun normalizeEmbedding(embedding: FloatArray): FloatArray {
-        var sum = 0f
-        for (value in embedding) {
-            sum += value * value
-        }
-        val norm = sqrt(sum)
-        return FloatArray(embedding.size) { i ->
-            embedding[i] / norm
-        }
+    private fun normalizeEmbedding(v: FloatArray): FloatArray {
+        var sum = 0.0
+        for (x in v) sum += (x * x)
+        val norm = Math.sqrt(sum).toFloat()
+        // Cegah pembagian nol
+        val safeNorm = if (norm > 0) norm else 1.0f
+        return FloatArray(v.size) { v[it] / safeNorm }
     }
 
-    private fun floatArrayToBase64(array: FloatArray): String {
-        val buffer = ByteBuffer.allocate(array.size * 4)
-        buffer.order(ByteOrder.LITTLE_ENDIAN)
-        array.forEach { buffer.putFloat(it) }
-        return Base64.encodeToString(buffer.array(), Base64.NO_WRAP)
-    }
-
-    private fun base64ToFloatArray(base64: String): FloatArray {
-        val bytes = Base64.decode(base64, Base64.NO_WRAP)
-        val buffer = ByteBuffer.wrap(bytes)
-        buffer.order(ByteOrder.LITTLE_ENDIAN)
-        val array = FloatArray(bytes.size / 4)
-        for (i in array.indices) {
-            array[i] = buffer.getFloat()
-        }
-        return array
-    }
-
-    suspend fun registerFace(studentId: String, faceFeatures: String): Boolean =
+    // =========================================================================
+    // 2. REGISTER (Simpan List<Float> ke Firebase)
+    // =========================================================================
+    suspend fun registerFace(studentId: String, faceFeatures: FloatArray): Boolean =
         suspendCoroutine { continuation ->
+            // Ubah ke List agar Firebase menyimpannya sebagai Array [0.1, 0.2...]
+            val featuresList = faceFeatures.toList()
+
             val faceData = hashMapOf(
                 "studentId" to studentId,
-                "faceEmbedding" to faceFeatures,
+                "faceEmbedding" to featuresList,
                 "lastUpdated" to System.currentTimeMillis(),
                 "isRegistered" to true
             )
 
-            db.collection("faceData")
-                .document(studentId)
-                .set(faceData)
+            db.collection("faceData").document(studentId).set(faceData)
                 .addOnSuccessListener { continuation.resume(true) }
                 .addOnFailureListener { continuation.resume(false) }
         }
 
-    suspend fun verifyFace(studentId: String, faceFeatures: String): Boolean =
+    // =========================================================================
+    // 3. VERIFY (Ambil List<Float> & Hitung Cosine)
+    // =========================================================================
+    suspend fun verifyFace(studentId: String, currentFeatures: FloatArray): Boolean =
         suspendCoroutine { continuation ->
-            db.collection("faceData")
-                .document(studentId)
-                .get()
-                .addOnSuccessListener { document ->
-                    if (document.exists()) {
-                        val storedFeatures = document.getString("faceEmbedding") ?: ""
-                        val similarity = calculateCosineSimilarity(faceFeatures, storedFeatures)
+            db.collection("faceData").document(studentId).get()
+                .addOnSuccessListener { doc ->
+                    if (doc.exists()) {
+                        try {
+                            // Ambil data sebagai List Number dari Firebase
+                            val storedList = doc.get("faceEmbedding") as? List<Number>
 
-                        // Log similarity untuk debugging
-                        android.util.Log.d("FaceRecognition", "Similarity: $similarity")
+                            if (storedList != null && storedList.isNotEmpty()) {
+                                // Convert balik ke FloatArray
+                                val storedFeatures = FloatArray(storedList.size) { storedList[it].toFloat() }
 
-                        continuation.resume(similarity > threshold)
+                                // Hitung Similarity
+                                val similarity = calculateCosineSimilarity(currentFeatures, storedFeatures)
+
+                                android.util.Log.d("FaceRecognition", "Similarity: $similarity")
+
+                                // Debug: Print 5 angka pertama untuk memastikan data benar
+                                android.util.Log.d("FaceDebug", "Input: ${currentFeatures.take(5)}")
+                                android.util.Log.d("FaceDebug", "Stored: ${storedFeatures.take(5)}")
+
+                                continuation.resume(similarity > threshold)
+                            } else {
+                                continuation.resume(false)
+                            }
+                        } catch (e: Exception) {
+                            android.util.Log.e("FaceRec", "Error parsing: ${e.message}")
+                            continuation.resume(false)
+                        }
                     } else {
                         continuation.resume(false)
                     }
@@ -237,70 +268,35 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
                 .addOnFailureListener { continuation.resume(false) }
         }
 
-    /**
-     * Calculate cosine similarity between two embeddings
-     * Returns value between -1 and 1 (higher = more similar)
-     */
-    private fun calculateCosineSimilarity(features1: String, features2: String): Float {
-        try {
-            val embedding1 = base64ToFloatArray(features1)
-            val embedding2 = base64ToFloatArray(features2)
+    // =========================================================================
+    // 4. MATH: Cosine Similarity (High Precision)
+    // =========================================================================
+    private fun calculateCosineSimilarity(v1: FloatArray, v2: FloatArray): Float {
+        if (v1.size != v2.size) return 0f
 
-            if (embedding1.size != embedding2.size) return 0f
+        var dot = 0.0
+        var n1 = 0.0
+        var n2 = 0.0
 
-            var dotProduct = 0f
-            var norm1 = 0f
-            var norm2 = 0f
-
-            for (i in embedding1.indices) {
-                dotProduct += embedding1[i] * embedding2[i]
-                norm1 += embedding1[i] * embedding1[i]
-                norm2 += embedding2[i] * embedding2[i]
-            }
-
-            val magnitude = sqrt(norm1) * sqrt(norm2)
-            return if (magnitude > 0) dotProduct / magnitude else 0f
-        } catch (e: Exception) {
-            e.printStackTrace()
-            return 0f
+        for (i in v1.indices) {
+            val val1 = v1[i].toDouble()
+            val val2 = v2[i].toDouble()
+            dot += val1 * val2
+            n1 += val1 * val1
+            n2 += val2 * val2
         }
+
+        if (n1 <= 0.0 || n2 <= 0.0) return 0f
+
+        val similarity = dot / (Math.sqrt(n1) * Math.sqrt(n2))
+        return similarity.toFloat().coerceIn(-1.0f, 1.0f)
     }
 
-    /**
-     * Calculate Euclidean distance between two embeddings
-     * Returns distance (lower = more similar)
-     */
-    private fun calculateEuclideanDistance(features1: String, features2: String): Float {
-        try {
-            val embedding1 = base64ToFloatArray(features1)
-            val embedding2 = base64ToFloatArray(features2)
-
-            if (embedding1.size != embedding2.size) return Float.MAX_VALUE
-
-            var sum = 0f
-            for (i in embedding1.indices) {
-                val diff = embedding1[i] - embedding2[i]
-                sum += diff * diff
-            }
-
-            return sqrt(sum)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            return Float.MAX_VALUE
-        }
+    suspend fun isFaceRegistered(id: String): Boolean = suspendCoroutine { cont ->
+        db.collection("faceData").document(id).get()
+            .addOnSuccessListener { cont.resume(it.exists() && it.getBoolean("isRegistered") == true) }
+            .addOnFailureListener { cont.resume(false) }
     }
-
-    suspend fun isFaceRegistered(studentId: String): Boolean =
-        suspendCoroutine { continuation ->
-            db.collection("faceData")
-                .document(studentId)
-                .get()
-                .addOnSuccessListener { document ->
-                    continuation.resume(document.exists() &&
-                            document.getBoolean("isRegistered") == true)
-                }
-                .addOnFailureListener { continuation.resume(false) }
-        }
 
     fun release() {
         module = null

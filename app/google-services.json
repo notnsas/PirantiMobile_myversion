@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "486850938273",
-    "project_id": "pam-a-81a2a",
-    "storage_bucket": "pam-a-81a2a.firebasestorage.app"
+    "project_number": "891689538444",
+    "project_id": "tesabsensi-4bb00",
+    "storage_bucket": "tesabsensi-4bb00.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:486850938273:android:1493c79648faf2318137e0",
+        "mobilesdk_app_id": "1:891689538444:android:9884ffae4b58f154553ca9",
         "android_client_info": {
           "package_name": "com.nouzen.siaprak"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyCxHhKTCXhe2WqoqaQ8CjVYCvajUgK3InY"
+          "current_key": "AIzaSyB6gIb-5A65RQXpP1nZmSK7cTHiU68iWn4"
         }
       ],
       "services": {
