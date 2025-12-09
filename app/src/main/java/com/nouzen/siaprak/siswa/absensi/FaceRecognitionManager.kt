@@ -36,7 +36,7 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
     private var module: Module? = null
     private val inputSize = 112 // MobileFaceNet input size
     private val embeddingSize = 512 // MobileFaceNet output embedding size (biasanya 512)
-    private val threshold = 0.9f // Similarity threshold (lower = stricter)
+    private val threshold = 0.8f // Similarity threshold (lower = stricter)
 
     // Normalization values untuk MobileFaceNet (biasanya ImageNet stats)
     private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
@@ -60,7 +60,7 @@ class FaceRecognitionManager(private val context: Context, private val db: Fireb
         try {
             // Load PyTorch model
 //            module = loadModel("mobilefacenet_pure.pt")
-            module = LiteModuleLoader.load(FileUtil.assetFilePath(context, "mobilefacenet_mobile.ptl"));
+            module = LiteModuleLoader.load(FileUtil.assetFilePath(context, "mobilefacenet.ptl"));
         } catch (e: Exception) {
             e.printStackTrace()
         }

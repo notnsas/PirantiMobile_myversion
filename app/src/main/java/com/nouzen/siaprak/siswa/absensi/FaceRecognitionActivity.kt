@@ -278,7 +278,7 @@ class FaceRecognitionActivity : AppCompatActivity() {
                     if (isVerified) {
                         tvLivenessStatus.text = "✓ Verifikasi berhasil!"
                         tvLivenessStatus.setTextColor(getColor(R.color.attendance_present))
-                        recordAttendance()
+//                        recordAttendance()
                     } else {
                         showError("Wajah tidak cocok. Silakan coba lagi atau daftar ulang.")
                     }
